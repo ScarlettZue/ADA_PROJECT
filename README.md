@@ -12,7 +12,7 @@ Aplicación web desarrollada en **Python (Flask)** para el curso de **Análisis 
 
 - **Integrante 1 (Modelo, Max-Heap y TaskManager):** Valentina Nitola Alarcón
 - **Integrante 2 (Árbol AVL y pruebas de indexación/equilibrio):** Lady Vanessa Matabanchoy
-- **Integrante 3 (Aplicación Web Flask, GUI y Documentación):** *[Completar nombre completo]*
+- **Integrante 3 (Aplicación Web Flask, GUI y Documentación):** William David Hernández
 
 ---
 
