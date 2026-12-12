@@ -1,1 +1,371 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestión de Tareas — Max-Heap y Árbol AVL</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <div class="container">
+    <!-- Barra superior -->
+    <header class="topbar">
+      <div class="brand">
+        <h1>Sistema de Gestión de Tareas</h1>
+        <p>Cola de Prioridad con Montículo Binario (Max-Heap) + Indexación por ID con Árbol AVL</p>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-load-example" class="btn-secondary" type="button">
+          Cargar ejemplo (IDs 101–103)
+        </button>
+        <button id="btn-clear" class="btn-secondary" type="button">
+          Limpiar todo
+        </button>
+      </div>
+    </header>
 
+    <!-- Mensajes de retroalimentación -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Formulario de inserción y Buscador AVL -->
+    <section class="controls-grid">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Agregar nueva tarea</h2>
+            <p class="card-subtitle">Se inserta de forma sincronizada en el Max-Heap y en el Árbol AVL.</p>
+          </div>
+        </div>
+        <form id="add-task-form" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="task-id">ID único</label>
+              <input id="task-id" name="id" type="number" min="1" step="1" placeholder="101" required />
+            </div>
+            <div class="field">
+              <label for="task-desc">Descripción</label>
+              <input id="task-desc" name="descripcion" type="text" placeholder="Estudiar para el examen" required />
+            </div>
+            <div class="field">
+              <label for="task-priority">Prioridad</label>
+              <select id="task-priority" name="prioridad">
+                <option value="alta">Alta</option>
+                <option value="media" selected>Media</option>
+                <option value="baja">Baja</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="task-due">Vencimiento</label>
+              <input id="task-due" name="fecha_vencimiento" type="date" value="{{ default_due }}" required />
+            </div>
+          </div>
+          <div class="form-footer">
+            <button type="submit" class="btn-primary">Agregar tarea</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Buscar tarea por ID (AVL)</h2>
+            <p class="card-subtitle">Consulta directa en el índice autobalanceado en O(log n).</p>
+          </div>
+        </div>
+        <form id="search-form" class="search-row" novalidate>
+          <input id="search-id" type="number" min="1" step="1" placeholder="Ej. 102" required />
+          <button type="submit" class="btn-primary">Buscar</button>
+          <button id="btn-clear-search" type="button" class="btn-secondary">Limpiar</button>
+        </form>
+        <div id="search-result" class="search-result">
+          Ingresa un ID para consultar el Árbol AVL.
+        </div>
+      </div>
+    </section>
+
+    <!-- Paneles del Montículo: Lista ordenada por prioridad y Vista en Árbol -->
+    <section class="panels-grid">
+      <!-- Panel Lista ordenada por prioridad -->
+      <article class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Cola de Prioridad (Max-Heap)</h2>
+            <p class="card-subtitle">Ordena por prioridad (Alta &gt; Media &gt; Baja) y fecha más próxima.</p>
+          </div>
+        </div>
+
+        <div id="heap-list-view" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Descripción</th>
+                <th>Prioridad</th>
+                <th>Vencimiento</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="heap-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <!-- Panel Árbol del Montículo -->
+      <article class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Árbol del Montículo (Max-Heap)</h2>
+            <p class="card-subtitle">Estructura jerárquica del montículo binario.</p>
+          </div>
+        </div>
+
+        <div id="heap-tree-view" class="viz-box">
+          <svg id="heap-svg" class="viz-svg" viewBox="0 0 600 260" aria-label="Diagrama del Montículo Binario"></svg>
+        </div>
+      </article>
+    </section>
+  </div>
+
+  <script>
+    const PRIORITY_FILL = {
+      alta: "#ef4444",
+      media: "#f59e0b",
+      baja: "#10b981",
+    };
+
+    let currentState = null;
+    let highlightedTarget = null;
+
+    const el = {
+      toast: document.getElementById("toast"),
+      btnLoadExample: document.getElementById("btn-load-example"),
+      btnClear: document.getElementById("btn-clear"),
+      addForm: document.getElementById("add-task-form"),
+      searchForm: document.getElementById("search-form"),
+      searchInput: document.getElementById("search-id"),
+      searchResult: document.getElementById("search-result"),
+      btnClearSearch: document.getElementById("btn-clear-search"),
+      heapTbody: document.getElementById("heap-tbody"),
+      heapSvg: document.getElementById("heap-svg"),
+    };
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = String(text);
+      return div.innerHTML;
+    }
+
+    function showToast(message, type = "info") {
+      el.toast.textContent = message;
+      el.toast.className = `toast visible ${type}`;
+    }
+
+    function clearSearchHighlight(resetBox = true) {
+      highlightedTarget = null;
+      if (resetBox) {
+        el.searchResult.className = "search-result";
+        el.searchResult.textContent = "Ingresa un ID para consultar el Árbol AVL.";
+      }
+      if (currentState) {
+        renderHeapTable(
+          currentState.priority_ordered,
+          currentState.top_task ? currentState.top_task.id : null
+        );
+      }
+    }
+
+    function badgeHtml(priority) {
+      const p = escapeHtml(priority);
+      return `<span class="badge badge-${p}">${p}</span>`;
+    }
+
+    function renderHeapTable(tasks, topTaskId) {
+      if (!tasks.length) {
+        el.heapTbody.innerHTML = `<tr><td colspan="5" class="empty-state">La cola de prioridad está vacía.</td></tr>`;
+        return;
+      }
+      el.heapTbody.innerHTML = tasks
+        .map((t) => {
+          const rootTag = t.id === topTaskId ? `<span class="root-tag">RAÍZ</span>` : "";
+          const rowClass = t.id === highlightedTarget ? ' class="highlight-row"' : "";
+          return `
+            <tr${rowClass}>
+              <td><strong>#${t.id}</strong>${rootTag}</td>
+              <td>${escapeHtml(t.descripcion)}</td>
+              <td>${badgeHtml(t.prioridad)}</td>
+              <td>${escapeHtml(t.fecha_vencimiento)}</td>
+              <td>
+                <button class="btn-danger-outline" data-complete-id="${t.id}" type="button">
+                  Completar
+                </button>
+              </td>
+            </tr>`;
+        })
+        .join("");
+    }
+
+    function renderHeapSvg(heapArray) {
+      const svg = el.heapSvg;
+      if (!heapArray.length) {
+        svg.innerHTML = `<text x="300" y="135" text-anchor="middle" fill="#94a3b8" font-size="14">Montículo vacío</text>`;
+        return;
+      }
+
+      const width = 600;
+      const levels = Math.floor(Math.log2(heapArray.length)) + 1;
+      const yStep = Math.max(48, Math.min(76, 210 / Math.max(levels, 1)));
+      const radius = levels <= 4 ? 21 : 16;
+      const coords = [];
+
+      for (let i = 0; i < heapArray.length; i++) {
+        const level = Math.floor(Math.log2(i + 1));
+        const posInLevel = i - (Math.pow(2, level) - 1);
+        const slots = Math.pow(2, level);
+        const x = (width * (posInLevel + 0.5)) / slots;
+        const y = 32 + level * yStep;
+        coords.push({ x, y });
+      }
+
+      let edges = "";
+      for (let i = 1; i < heapArray.length; i++) {
+        const p = Math.floor((i - 1) / 2);
+        edges += `<line x1="${coords[p].x}" y1="${coords[p].y}" x2="${coords[i].x}" y2="${coords[i].y}" stroke="#334155" stroke-width="2" />`;
+      }
+
+      let nodes = "";
+      heapArray.forEach((task, idx) => {
+        const { x, y } = coords[idx];
+        const fill = PRIORITY_FILL[task.prioridad] || "#38bdf8";
+        nodes += `
+          <g>
+            <title>#${task.id} — ${escapeHtml(task.descripcion)} (${task.prioridad}, vence ${task.fecha_vencimiento})</title>
+            <circle cx="${x}" cy="${y}" r="${radius}" fill="${fill}" stroke="#f8fafc" stroke-width="1.5" />
+            <text x="${x}" y="${y - 2}" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="700">${task.id}</text>
+            <text x="${x}" y="${y + 10}" text-anchor="middle" fill="#0f172a" font-size="8" font-weight="700">${task.prioridad.slice(0, 3).toUpperCase()}</text>
+          </g>`;
+      });
+
+      svg.innerHTML = edges + nodes;
+    }
+
+    function applyState(state) {
+      currentState = state;
+      renderHeapTable(state.priority_ordered, state.top_task ? state.top_task.id : null);
+      renderHeapSvg(state.priority_queue);
+    }
+
+    async function fetchState() {
+      const resp = await fetch("/api/state");
+      const data = await resp.json();
+      applyState(data);
+    }
+
+    // Agregar tarea
+    el.addForm.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const payload = {
+        id: document.getElementById("task-id").value,
+        descripcion: document.getElementById("task-desc").value,
+        prioridad: document.getElementById("task-priority").value,
+        fecha_vencimiento: document.getElementById("task-due").value,
+      };
+
+      const resp = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+
+      if (!resp.ok) {
+        showToast(data.error || "No se pudo agregar la tarea.", "error");
+        return;
+      }
+
+      clearSearchHighlight(false);
+      applyState(data.state);
+      showToast(data.message, "success");
+      document.getElementById("task-id").value = "";
+      document.getElementById("task-desc").value = "";
+      document.getElementById("task-id").focus();
+    });
+
+    // Buscar por ID en AVL
+    el.searchForm.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const rawId = el.searchInput.value.trim();
+      if (!rawId || Number(rawId) <= 0) {
+        showToast("Ingresa un ID entero positivo para buscar.", "error");
+        return;
+      }
+
+      const resp = await fetch(`/api/tasks/${encodeURIComponent(rawId)}`);
+      const data = await resp.json();
+
+      highlightedTarget = data.found ? data.task.id : null;
+
+      if (data.found) {
+        const t = data.task;
+        el.searchResult.className = "search-result found";
+        el.searchResult.innerHTML = `
+          <div><strong>#${t.id} — ${escapeHtml(t.descripcion)}</strong> ${badgeHtml(t.prioridad)}</div>
+          <div>Vencimiento: ${escapeHtml(t.fecha_vencimiento)}</div>
+        `;
+        showToast(data.message, "success");
+      } else {
+        el.searchResult.className = "search-result not-found";
+        el.searchResult.innerHTML = `<div>${escapeHtml(data.message)}</div>`;
+        showToast(data.message, "info");
+      }
+
+      if (currentState) {
+        renderHeapTable(
+          currentState.priority_ordered,
+          currentState.top_task ? currentState.top_task.id : null
+        );
+      }
+    });
+
+    el.btnClearSearch.addEventListener("click", () => {
+      el.searchInput.value = "";
+      clearSearchHighlight(true);
+    });
+
+    // Completar tarea específica por ID
+    document.addEventListener("click", async (evt) => {
+      const btn = evt.target.closest("[data-complete-id]");
+      if (!btn) return;
+      const taskId = btn.getAttribute("data-complete-id");
+      const resp = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showToast(data.error || "No se pudo completar la tarea.", "error");
+        return;
+      }
+      clearSearchHighlight(false);
+      applyState(data.state);
+      showToast(data.message, "success");
+    });
+
+    // Cargar ejemplo de la guía (IDs 101, 102, 103)
+    el.btnLoadExample.addEventListener("click", async () => {
+      const resp = await fetch("/api/tasks/load-example", { method: "POST" });
+      const data = await resp.json();
+      clearSearchHighlight(true);
+      applyState(data.state);
+      showToast(data.message, "success");
+    });
+
+    // Limpiar todo
+    el.btnClear.addEventListener("click", async () => {
+      const resp = await fetch("/api/tasks/clear", { method: "POST" });
+      const data = await resp.json();
+      clearSearchHighlight(true);
+      applyState(data.state);
+      showToast(data.message, "info");
+    });
+
+    fetchState();
+  </script>
+</body>
+</html>
