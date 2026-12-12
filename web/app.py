@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,41 +18,6 @@ from src.models import PRIORITY_WEIGHTS, Task
 from src.task_manager import TaskManager
 
 
-def _node_height(node: Any) -> int:
-    """Retorna la altura de un nodo AVL o 0 si es None."""
-    return int(node.height) if node is not None else 0
-
-
-def _serialize_avl_node(node: Any) -> dict[str, Any] | None:
-    """Serializa recursivamente el Árbol AVL para su visualización en la GUI."""
-    if node is None:
-        return None
-    left_h = _node_height(node.left)
-    right_h = _node_height(node.right)
-    return {
-        "task": node.task.to_dict(),
-        "height": int(node.height),
-        "balance_factor": left_h - right_h,
-        "left": _serialize_avl_node(node.left),
-        "right": _serialize_avl_node(node.right),
-    }
-
-
-def _trace_avl_search(root: Any, target_id: int) -> list[int]:
-    """Obtiene la lista de IDs visitados al descender por el Árbol AVL."""
-    visited: list[int] = []
-    current = root
-    while current is not None:
-        visited.append(current.task.id)
-        if target_id == current.task.id:
-            break
-        if target_id < current.task.id:
-            current = current.left
-        else:
-            current = current.right
-    return visited
-
-
 def _sort_by_priority(tasks: list[Task]) -> list[Task]:
     """Ordena tareas por criterio de prioridad del Heap para visualización tabular."""
     return sorted(
@@ -63,9 +27,8 @@ def _sort_by_priority(tasks: list[Task]) -> list[Task]:
 
 
 def _build_state(manager: TaskManager) -> dict[str, Any]:
-    """Construye la respuesta JSON completa con el estado sincronizado de Heap y AVL."""
+    """Construye la respuesta JSON completa con el estado del Heap."""
     heap_array = manager.get_priority_queue()
-    indexed_tasks = manager.get_indexed_tasks()
     top_task = manager.heap.peek()
 
     return {
@@ -73,14 +36,6 @@ def _build_state(manager: TaskManager) -> dict[str, Any]:
         "top_task": top_task.to_dict() if top_task is not None else None,
         "priority_queue": [task.to_dict() for task in heap_array],
         "priority_ordered": [task.to_dict() for task in _sort_by_priority(heap_array)],
-        "indexed_tasks": [task.to_dict() for task in indexed_tasks],
-        "avl_tree": _serialize_avl_node(manager.avl.root),
-        "metrics": {
-            "heap_size": len(manager.heap),
-            "avl_size": len(indexed_tasks),
-            "avl_height": manager.avl.get_height(),
-            "avl_balanced": manager.avl.is_balanced(),
-        },
     }
 
 
@@ -163,10 +118,7 @@ def create_app(initial_manager: TaskManager | None = None) -> Flask:
             return jsonify({"error": "El ID de búsqueda debe ser un entero positivo."}), 400
 
         manager = get_manager()
-        start = time.perf_counter()
         task = manager.search_task(task_id)
-        elapsed_ms = (time.perf_counter() - start) * 1000
-        visited_ids = _trace_avl_search(manager.avl.root, task_id)
 
         if task is None:
             return (
@@ -174,8 +126,6 @@ def create_app(initial_manager: TaskManager | None = None) -> Flask:
                     {
                         "found": False,
                         "task": None,
-                        "visited_ids": visited_ids,
-                        "search_time_ms": round(elapsed_ms, 4),
                         "message": f"No se encontró ninguna tarea con ID {task_id} en el Árbol AVL.",
                     }
                 ),
@@ -187,8 +137,6 @@ def create_app(initial_manager: TaskManager | None = None) -> Flask:
                 {
                     "found": True,
                     "task": task.to_dict(),
-                    "visited_ids": visited_ids,
-                    "search_time_ms": round(elapsed_ms, 4),
                     "message": f"Tarea #{task.id} localizada en el Árbol AVL.",
                 }
             ),
